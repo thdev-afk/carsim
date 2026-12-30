@@ -1,0 +1,78 @@
+version: 1.0.{build}
+image: Visual Studio 2026
+platform: x64
+max_jobs: 1
+clone_depth: 1
+build: off
+
+build_script:
+  - ps: |
+      $ErrorActionPreference = "Stop"
+      $ProgressPreference = "SilentlyContinue"
+
+      $python = "C:\Python312-x64\python.exe"
+      if (-not (Test-Path $python)) {
+        throw "Python 3.12 x64 was not found at $python"
+      }
+
+      Write-Host "Using Python 3.12 x64"
+      & $python --version
+      if ($LASTEXITCODE -ne 0) { throw "Python version check failed." }
+
+      Write-Host "Installing Maturin"
+      & $python -m pip install --upgrade pip
+      if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
+      & $python -m pip install "maturin>=1.5,<2"
+      if ($LASTEXITCODE -ne 0) { throw "Maturin installation failed." }
+
+      Write-Host "Installing stable Rust MSVC toolchain"
+      $rustup = Join-Path $env:TEMP "rustup-init.exe"
+      Invoke-WebRequest -Uri "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe" -OutFile $rustup
+      if (-not (Test-Path $rustup)) { throw "rustup-init download failed." }
+
+      & $rustup -y --no-modify-path --default-host x86_64-pc-windows-msvc --default-toolchain stable --profile minimal
+      if ($LASTEXITCODE -ne 0) { throw "Rust installation failed." }
+
+      $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+      $env:PATH = "$cargoBin;$env:PATH"
+      & (Join-Path $cargoBin "rustc.exe") --version
+      if ($LASTEXITCODE -ne 0) { throw "rustc did not start." }
+      & (Join-Path $cargoBin "cargo.exe") --version
+      if ($LASTEXITCODE -ne 0) { throw "cargo did not start." }
+
+      Write-Host "Checking out upstream bayarea-driving-env source"
+      $upstream = Join-Path $env:TEMP "bayarea-driving-env"
+      if (Test-Path $upstream) {
+        Remove-Item -Recurse -Force $upstream
+      }
+      git clone --depth 1 https://github.com/bubbabjh2/bayarea-driving-env.git $upstream
+      if ($LASTEXITCODE -ne 0) { throw "Upstream source checkout failed." }
+
+      $crate = Join-Path $upstream "rust\crates\bayenv-py"
+      $dist = Join-Path $env:APPVEYOR_BUILD_FOLDER "dist"
+      New-Item -ItemType Directory -Force $dist | Out-Null
+
+      Write-Host "Building the Windows x64 Python 3.12 wheel"
+      Push-Location $crate
+      try {
+        & $python -m maturin build --release --interpreter $python --out $dist
+        if ($LASTEXITCODE -ne 0) { throw "Maturin wheel build failed." }
+      }
+      finally {
+        Pop-Location
+      }
+
+      $wheel = Get-ChildItem (Join-Path $dist "*.whl") | Select-Object -First 1
+      if (-not $wheel) { throw "The build did not produce a wheel." }
+
+      Write-Host "Installing the built wheel and checking the Python import"
+      & $python -m pip install $wheel.FullName
+      if ($LASTEXITCODE -ne 0) { throw "Wheel installation test failed." }
+      & $python -c "import bayenv; print('SUCCESS: bayenv imported on Windows with Python 3.12')"
+      if ($LASTEXITCODE -ne 0) { throw "bayenv import test failed." }
+
+      Write-Host "Wheel ready: $($wheel.Name)"
+
+artifacts:
+  - path: dist\*.whl
+    name: bayenv-windows-python312
