@@ -25,6 +25,26 @@ build_script:
       & $python -m pip install "maturin>=1.5,<2"
       if ($LASTEXITCODE -ne 0) { throw "Maturin installation failed." }
 
+      Write-Host "Loading the Visual Studio x64 C++ build environment"
+      $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+      if (-not (Test-Path $vswhere)) { throw "Visual Studio locator was not found." }
+      $vsInstall = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+      if (-not $vsInstall) { throw "Visual Studio C++ x64 tools were not found." }
+      $vcvars = Join-Path $vsInstall "VC\Auxiliary\Build\vcvars64.bat"
+      if (-not (Test-Path $vcvars)) { throw "vcvars64.bat was not found." }
+      $vsEnvironment = & $env:ComSpec /d /s /c "`"$vcvars`" >nul && set"
+      foreach ($entry in $vsEnvironment) {
+        $separator = $entry.IndexOf("=")
+        if ($separator -gt 0) {
+          $name = $entry.Substring(0, $separator)
+          $value = $entry.Substring($separator + 1)
+          Set-Item -Path "Env:$name" -Value $value
+        }
+      }
+      if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+        throw "The Visual Studio C++ compiler was not added to PATH."
+      }
+
       Write-Host "Installing stable Rust MSVC toolchain"
       $rustup = Join-Path $env:TEMP "rustup-init.exe"
       Invoke-WebRequest -Uri "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe" -OutFile $rustup
@@ -52,10 +72,13 @@ build_script:
       $dist = Join-Path $env:APPVEYOR_BUILD_FOLDER "dist"
       New-Item -ItemType Directory -Force $dist | Out-Null
 
+      $maturin = Join-Path (Split-Path $python -Parent) "Scripts\maturin.exe"
+      if (-not (Test-Path $maturin)) { throw "Maturin executable was not found." }
+
       Write-Host "Building the Windows x64 Python 3.12 wheel"
       Push-Location $crate
       try {
-        & $python -m maturin build --release --interpreter $python --out $dist
+        & $maturin build --release --interpreter $python --out $dist
         if ($LASTEXITCODE -ne 0) { throw "Maturin wheel build failed." }
       }
       finally {
