@@ -11,9 +11,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: windows-wheel-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
